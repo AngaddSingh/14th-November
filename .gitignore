@@ -1,0 +1,17 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+
+# local booth sessions storage
+/.booth-sessions/
+
+# misc
+.DS_Store
+*.pem
+.env*.local
+.env

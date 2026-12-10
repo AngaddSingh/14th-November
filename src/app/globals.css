@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-anton), "Impact", sans-serif;
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: #f3efe6;
+  color: #141414;
+  min-height: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-image: radial-gradient(
+    circle at 50% 25%,
+    rgba(255, 253, 248, 0.75) 0%,
+    rgba(243, 239, 230, 1) 72%
+  );
+}
+
+@keyframes strip-dispense {
+  0% {
+    transform: translateY(-108%);
+  }
+  18% {
+    transform: translateY(-82%);
+  }
+  24% {
+    transform: translateY(-82%);
+  }
+  44% {
+    transform: translateY(-54%);
+  }
+  50% {
+    transform: translateY(-54%);
+  }
+  72% {
+    transform: translateY(-24%);
+  }
+  78% {
+    transform: translateY(-24%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+@keyframes flash {
+  0% {
+    opacity: 0.96;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-strip-dispense {
+  animation: strip-dispense 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-flash {
+  animation: flash 240ms ease-out forwards;
+}
+
+.animate-spin-slow {
+  animation: spin-slow 4s linear infinite;
+}
