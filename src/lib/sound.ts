@@ -18,6 +18,24 @@ class BoothSoundEngine {
     return this.ctx;
   }
 
+  /** Must be called synchronously inside a user tap/click to unlock iOS Safari AudioContext. */
+  unlock() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
+    try {
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch {
+      // Ignore unlock fallback errors
+    }
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
   }

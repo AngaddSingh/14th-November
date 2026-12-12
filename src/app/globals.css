@@ -67,6 +67,101 @@ body {
   }
 }
 
+@keyframes strip-idle-float {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-0.6deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(0.6deg);
+  }
+}
+
+@keyframes fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes star-twinkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.16) rotate(8deg);
+  }
+}
+
+@keyframes cartoon-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.2px);
+  }
+}
+
+@keyframes cartoon-squish {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.03, 0.96);
+  }
+}
+
+@keyframes cartoon-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes cartoon-float {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(-3px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes cartoon-point {
+  0%,
+  100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(1.8px);
+  }
+}
+
+@keyframes slide-fade {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .animate-strip-dispense {
   animation: strip-dispense 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -77,4 +172,40 @@ body {
 
 .animate-spin-slow {
   animation: spin-slow 4s linear infinite;
+}
+
+.animate-strip-idle-float {
+  animation: strip-idle-float 4.8s ease-in-out infinite;
+}
+
+.animate-fade-up {
+  animation: fade-up 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-star-twinkle {
+  animation: star-twinkle 3.2s ease-in-out infinite;
+}
+
+.animate-cartoon-bob {
+  animation: cartoon-bob 2.2s ease-in-out infinite;
+}
+
+.animate-cartoon-squish {
+  animation: cartoon-squish 1.9s ease-in-out infinite;
+}
+
+.animate-cartoon-blink {
+  animation: cartoon-blink 4.2s ease-in-out infinite;
+}
+
+.animate-cartoon-float {
+  animation: cartoon-float 2.1s ease-in-out infinite;
+}
+
+.animate-cartoon-point {
+  animation: cartoon-point 1.4s ease-in-out infinite;
+}
+
+.animate-slide-fade {
+  animation: slide-fade 420ms ease-out both;
 }

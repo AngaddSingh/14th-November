@@ -19,7 +19,7 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "other half ★ — Long-Distance Photo Booth",
+  title: "14th November ★ — Long-Distance Photo Booth",
   description:
     "4 poses, 5 seconds, 2 cities. Take your half of the photo strip and send the link to your friend anywhere in the world.",
 };

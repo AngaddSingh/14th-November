@@ -1,12 +1,18 @@
-# other half ★ — Long-Distance Photo Booth
+# 14th November ★ — Long-Distance Photo Booth
 
-A 4×2 black-and-white digital photo booth where two people anywhere in the world create one shared photo strip together.
+A digital photo booth built for two people anywhere in the world — shoot asynchronously via link or side-by-side in **Live Together** mode.
 
-## How It Works
+## Features
 
-1. **First Half (`/`):** Click **START PHOTO BOOTH**, strike 4 poses with a 5-second countdown per shot, and get a shareable link (`/?b=<id>`).
-2. **Second Half (`/?b=<id>`):** Your friend opens the link, sees your 4 poses in the left column, matches each pose in real time on a 5-second timer, and clicks **PRINT OUR STRIP**.
-3. **Printer Reveal & Export:** The finished 8-frame strip slides out of the silver photo-booth dispenser with torn paper edges and exports as a high-resolution PNG.
+- **Async Link Booth (`/?b=<id>`):** Person 1 captures their half, sends the link or scannable **QR code**, and Person 2 matches every pose from their room with a subtle seam ghost alignment guide.
+- **Live Together Mode (`/?live=<id>`):** Connect two cameras in real time over WebRTC + instant snapshot fallback, count down together simultaneously, and print the merged strip on both screens.
+- **Flexible Grid Layouts & Combinations:** Choose `2×4`, `2×3`, `2×2`, `4×2`, `4×4`, or `1×4`, frame ratios (`1:1`, `3:4`, `4:3`), and arrangements (`Side / Side`, `Alternate`, `Checker`, `Top / Bottom`) from the **GRID LAYOUT** dropdown.
+- **Camera Controls:** `3s` / `5s` / `10s` timer presets, manual **SNAP NOW** trigger, and **Single-Frame Retake** on any photo.
+- **Final Touches & Export:**
+  - **7 Filters** (`Original B&W` default, `Normal` color, `Cool B&W`, `Dreamy Color`, `Warm Film`, `Vintage Flash`, `90s Sepia`)
+  - **7 Frame Styles** (`Torn Paper`, `Classic Dark`, `Smooth Cream`, `Pastel Pink`, `Baby Blue`, `Gingham`, `35mm Film`)
+  - **Draggable Stickers & Custom Footer Note**
+  - **Silver Photo-Booth Printer Animation**, **Live Motion Preview**, **High-Res PNG**, and **Animated GIF Strip Export**.
 
 ## Running Locally
 
@@ -15,17 +21,16 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser. Sessions are stored locally in `.booth-sessions/` with zero external setup required.
+Open `http://localhost:3000`. Sessions and live rooms are stored locally in `.booth-sessions/` with zero external configuration needed.
 
-> Note: Web browsers require `HTTPS` (or `localhost`) for camera access (`getUserMedia`). When sharing across different phones/laptops, deploy to Vercel or use an HTTPS tunnel.
+## Deploying Globally (Vercel + Supabase)
 
-## Deploying Globally (Vercel + Supabase Storage)
-
-1. Create a free project on [Supabase](https://supabase.com) and create a Storage bucket named `booth-photos`.
-2. Add these environment variables in Vercel (or `.env.local`):
+1. Push this project to GitHub and import it on [Vercel](https://vercel.com) (free hobby tier works).
+2. Create a free project on [Supabase](https://supabase.com) and create a Storage bucket named `booth-photos`.
+3. Add these Environment Variables in Vercel (or `.env.local`):
    ```env
    SUPABASE_URL=https://your-project.supabase.co
    SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
    SUPABASE_BUCKET=booth-photos
    ```
-3. Deploy with Vercel (`vercel` or Git integration).
+4. Redeploy — you now have a public `https://` URL ready to share worldwide!
