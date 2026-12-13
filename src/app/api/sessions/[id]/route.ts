@@ -3,6 +3,7 @@ import {
   getSession,
   isValidSessionId,
   saveSession,
+  saveSessionClips,
   validateClipsArray,
   validatePhotosArray,
 } from "@/lib/storage";
@@ -155,11 +156,33 @@ export async function PATCH(
       existing.completedAt = new Date().toISOString();
     }
 
-    if (body.leftPhotos === undefined && validateClipsArray(body.leftClips, expectedCount)) {
-      existing.leftClips = body.leftClips;
+    // Save burst clips to separate per-side files so concurrent uploads never overwrite each other
+    if (
+      body.leftPhotos === undefined &&
+      body.rightPhotos === undefined &&
+      body.filter === undefined &&
+      body.frameStyle === undefined &&
+      body.stickers === undefined &&
+      body.customNote === undefined &&
+      body.heartAccent === undefined
+    ) {
+      if (validateClipsArray(body.leftClips, expectedCount)) {
+        await saveSessionClips(id, "left", body.leftClips);
+        existing.leftClips = body.leftClips;
+      }
+      if (validateClipsArray(body.rightClips, expectedCount)) {
+        await saveSessionClips(id, "right", body.rightClips);
+        existing.rightClips = body.rightClips;
+      }
+      return NextResponse.json({ session: existing });
     }
 
-    if (body.rightPhotos === undefined && validateClipsArray(body.rightClips, expectedCount)) {
+    if (validateClipsArray(body.leftClips, expectedCount)) {
+      await saveSessionClips(id, "left", body.leftClips);
+      existing.leftClips = body.leftClips;
+    }
+    if (validateClipsArray(body.rightClips, expectedCount)) {
+      await saveSessionClips(id, "right", body.rightClips);
       existing.rightClips = body.rightClips;
     }
 

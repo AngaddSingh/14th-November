@@ -118,6 +118,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   const mountedRef = useRef(true);
   const localClipsRef = useRef<string[][]>([]);
   const clipsUploadedForRef = useRef<string | null>(null);
+  const clipsPromiseRef = useRef<Promise<unknown> | null>(null);
   const patchQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const enqueuePatch = useCallback(
@@ -548,9 +549,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
           if (sec <= 3) {
             const b = captureFromLocalVideo(
-              totalShots >= 8 ? 160 : 200,
+              totalShots >= 8 ? 190 : 240,
               aspect.ratio,
-              0.5
+              0.56
             );
             if (b) burst.push(b);
           }
@@ -649,11 +650,12 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         ? { leftClips: localClipsRef.current }
         : { rightClips: localClipsRef.current };
 
-    void fetch(`/api/sessions/${encodeURIComponent(sid)}`, {
+    const uploadPromise = fetch(`/api/sessions/${encodeURIComponent(sid)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(clipsBody),
     }).catch(() => {});
+    clipsPromiseRef.current = uploadPromise;
   }, [room?.sessionId, role]);
 
   // Serialized polling loop (zero overlapping requests, lite mode once HD WebRTC connects)
@@ -772,8 +774,14 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     }
   };
 
-  const handleOpenPrinter = () => {
+  const handleOpenPrinter = async () => {
     if (!room?.sessionId) return;
+    if (clipsPromiseRef.current) {
+      await Promise.race([
+        clipsPromiseRef.current,
+        new Promise((r) => window.setTimeout(r, 1200)),
+      ]);
+    }
     stopAll();
     router.push(`/?b=${encodeURIComponent(room.sessionId)}`);
   };

@@ -158,7 +158,17 @@ async function writeJsonDoc<T>(key: string, doc: T): Promise<void> {
 
 export async function getSession(id: string): Promise<BoothSession | null> {
   if (!isValidSessionId(id)) return null;
-  return readJsonDoc<BoothSession>(`${id}.json`);
+  const [session, leftClips, rightClips] = await Promise.all([
+    readJsonDoc<BoothSession>(`${id}.json`),
+    readJsonDoc<string[][]>(`${id}-left-clips.json`),
+    readJsonDoc<string[][]>(`${id}-right-clips.json`),
+  ]);
+  if (!session) return null;
+  return {
+    ...session,
+    leftClips: leftClips ?? session.leftClips,
+    rightClips: rightClips ?? session.rightClips,
+  };
 }
 
 export async function saveSession(session: BoothSession): Promise<void> {
@@ -166,6 +176,17 @@ export async function saveSession(session: BoothSession): Promise<void> {
     throw new Error("Invalid session ID");
   }
   await writeJsonDoc(`${session.id}.json`, session);
+}
+
+export async function saveSessionClips(
+  id: string,
+  side: "left" | "right",
+  clips: string[][]
+): Promise<void> {
+  if (!isValidSessionId(id)) {
+    throw new Error("Invalid session ID");
+  }
+  await writeJsonDoc(`${id}-${side}-clips.json`, clips);
 }
 
 export interface LivePeerState {

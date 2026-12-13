@@ -248,6 +248,52 @@ export function BoothExperience({ initialSessionId }: BoothExperienceProps) {
     };
   }, [stopCamera]);
 
+  // While on the Printer screen, if either side's live motion clips are still uploading in background, refresh once they arrive
+  useEffect(() => {
+    if (phase !== "printing" || !session?.id) return;
+    const hasLeftClips = Boolean(
+      session.leftClips && session.leftClips.some((c) => c?.length > 1)
+    );
+    const hasRightClips = Boolean(
+      session.rightClips && session.rightClips.some((c) => c?.length > 1)
+    );
+    if (hasLeftClips && hasRightClips) return;
+
+    let active = true;
+    let attempts = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      if (!active || attempts > 10) {
+        window.clearInterval(timer);
+        return;
+      }
+      try {
+        const res = await fetch(
+          `/api/sessions/${encodeURIComponent(session.id)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { session: BoothSession };
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                leftClips: data.session.leftClips ?? prev.leftClips,
+                rightClips: data.session.rightClips ?? prev.rightClips,
+              }
+            : data.session
+        );
+      } catch {
+        // ignore transient errors
+      }
+    }, 1200);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [phase, session?.id, session?.leftClips, session?.rightClips]);
+
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);

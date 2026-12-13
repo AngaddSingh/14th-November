@@ -101,6 +101,12 @@ export function PrinterDispenser({
     leftClips.some((c) => c?.length > 1) || rightClips.some((c) => c?.length > 1);
 
   useEffect(() => {
+    if (hasClips) {
+      setPlayMotion(true);
+    }
+  }, [hasClips]);
+
+  useEffect(() => {
     setIsPrinting(true);
     soundEngine.playPrinterFeed();
     const timer = window.setTimeout(() => {
