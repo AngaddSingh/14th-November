@@ -6,9 +6,23 @@ import type { BoothSession, LiveRoom } from "@/types/booth";
 const LOCAL_DIR = path.join(process.cwd(), ".booth-sessions");
 const SESSION_ID_REGEX = /^[a-zA-Z0-9_-]{6,24}$/;
 
-const SUPABASE_URL = process.env.SUPABASE_URL?.replace(/\/$/, "");
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "booth-photos";
+const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/$/, "");
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET?.trim() || "booth-photos";
+
+function getSupabaseHeaders(
+  extra?: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: SUPABASE_KEY!,
+    ...extra,
+  };
+  // Legacy JWT keys (eyJ...) need Bearer auth; new sb_secret_... keys only use apikey
+  if (SUPABASE_KEY && SUPABASE_KEY.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return headers;
+}
 
 export function isValidSessionId(id: string): boolean {
   return SESSION_ID_REGEX.test(id);
@@ -66,16 +80,14 @@ async function readJsonDoc<T>(key: string): Promise<T | null> {
     const res = await fetch(
       `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${key}`,
       {
-        headers: {
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-          apikey: SUPABASE_KEY!,
-        },
+        headers: getSupabaseHeaders(),
         cache: "no-store",
       }
     );
     if (res.status === 404 || res.status === 400) return null;
     if (!res.ok) {
-      throw new Error(`Supabase read failed: ${res.status}`);
+      const detail = await res.text();
+      throw new Error(`Supabase read failed (${res.status}): ${detail}`);
     }
     return (await res.json()) as T;
   }
@@ -96,24 +108,44 @@ async function writeJsonDoc<T>(key: string, doc: T): Promise<void> {
   const payload = JSON.stringify(doc);
 
   if (useSupabase()) {
-    const res = await fetch(
-      `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${key}`,
-      {
+    const upload = () =>
+      fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${key}`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-          apikey: SUPABASE_KEY!,
+        headers: getSupabaseHeaders({
           "Content-Type": "application/json",
           "x-upsert": "true",
-        },
+        }),
         body: payload,
-      }
-    );
+      });
+
+    let res = await upload();
     if (!res.ok) {
       const detail = await res.text();
+      // If bucket doesn't exist yet, attempt to create it automatically once
+      if (res.status === 404 || detail.toLowerCase().includes("bucket")) {
+        const createRes = await fetch(`${SUPABASE_URL}/storage/v1/bucket`, {
+          method: "POST",
+          headers: getSupabaseHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            id: SUPABASE_BUCKET,
+            name: SUPABASE_BUCKET,
+            public: false,
+          }),
+        });
+        if (createRes.ok) {
+          res = await upload();
+          if (res.ok) return;
+        }
+      }
       throw new Error(`Supabase write failed (${res.status}): ${detail}`);
     }
     return;
+  }
+
+  if (!useSupabase() && process.env.VERCEL) {
+    throw new Error(
+      "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables."
+    );
   }
 
   await ensureLocalDir();

@@ -95,9 +95,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ session }, { status: 201 });
   } catch (err) {
     console.error("POST /api/sessions error:", err);
-    return NextResponse.json(
-      { error: "Failed to save your photo booth session." },
-      { status: 500 }
-    );
+    const detail =
+      err instanceof Error
+        ? err.message
+        : "Failed to save your photo booth session.";
+    return NextResponse.json({ error: detail }, { status: 500 });
   }
 }

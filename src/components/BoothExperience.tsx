@@ -607,15 +607,26 @@ export function BoothExperience({ initialSessionId }: BoothExperienceProps) {
           timerSeconds,
         }),
       });
-      if (!res.ok) throw new Error("Failed");
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errData.error || "Could not start a live room right now."
+        );
+      }
       const data = (await res.json()) as { room: LiveRoom };
       if (typeof window !== "undefined") {
         window.sessionStorage.setItem(`live_role_${data.room.id}`, "host");
       }
       stopCamera();
       router.push(`/?live=${encodeURIComponent(data.room.id)}`);
-    } catch {
-      setApiError("Could not start a live room right now.");
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : "Could not start a live room right now."
+      );
     } finally {
       setCreatingLive(false);
     }

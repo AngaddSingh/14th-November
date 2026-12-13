@@ -68,9 +68,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ room }, { status: 201 });
   } catch (err) {
     console.error("POST /api/live error:", err);
-    return NextResponse.json(
-      { error: "Failed to create live booth room." },
-      { status: 500 }
-    );
+    const detail =
+      err instanceof Error ? err.message : "Failed to create live booth room.";
+    return NextResponse.json({ error: detail }, { status: 500 });
   }
 }
