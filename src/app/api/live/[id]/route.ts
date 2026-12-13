@@ -66,6 +66,7 @@ export async function PATCH(
       offerSdp?: unknown;
       answerSdp?: unknown;
       iceCandidate?: unknown;
+      iceCandidates?: unknown;
       startShoot?: unknown;
       photos?: unknown;
       clips?: unknown;
@@ -99,8 +100,17 @@ export async function PATCH(
       if (role === "guest" && typeof body.answerSdp === "string") {
         peer.sdp = body.answerSdp;
       }
-      if (typeof body.iceCandidate === "string") {
-        peer.ice = [...(peer.ice ?? []), body.iceCandidate].slice(-25);
+      if (Array.isArray(body.iceCandidates)) {
+        const validCands = body.iceCandidates.filter(
+          (c): c is string => typeof c === "string" && c.length < 2048
+        );
+        const merged = Array.from(new Set([...(peer.ice ?? []), ...validCands]));
+        peer.ice = merged.slice(-40);
+      } else if (typeof body.iceCandidate === "string") {
+        const merged = Array.from(
+          new Set([...(peer.ice ?? []), body.iceCandidate])
+        );
+        peer.ice = merged.slice(-40);
       }
       if (validatePhotosArray(body.photos, expectedCount)) {
         peer.photos = body.photos;
