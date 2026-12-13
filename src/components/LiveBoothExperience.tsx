@@ -95,6 +95,8 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     "connecting" | "hd-p2p" | "fallback"
   >("connecting");
   const [uploading, setUploading] = useState(false);
+  const [startingShoot, setStartingShoot] = useState(false);
+  const [shootError, setShootError] = useState<string | null>(null);
 
   const localCallVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteCallVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -522,7 +524,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     const timerSec = currentRoom.timerSeconds ?? 5;
 
     const runSyncShoot = async () => {
-      const waitMs = Math.max(0, shootStartAt - Date.now());
+      const waitMs = Math.min(1800, Math.max(0, shootStartAt - Date.now()));
       if (waitMs > 0) {
         await new Promise((r) => window.setTimeout(r, waitMs));
       }
@@ -589,6 +591,15 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
       setActiveShotIndex(null);
       setCountdown(null);
+      if (collectedPhotos.length !== totalShots) {
+        if (mountedRef.current) {
+          setShootError(
+            "Camera capture did not finish all poses. Please try again."
+          );
+        }
+        return;
+      }
+
       setUploading(true);
 
       try {
@@ -602,6 +613,8 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         if (res && res.ok) {
           const data = (await res.json()) as { room: LiveRoom };
           if (mountedRef.current) setRoom(data.room);
+        } else if (mountedRef.current) {
+          setShootError("Failed to upload your half. Please click Shoot Again.");
         }
       } finally {
         if (mountedRef.current) setUploading(false);
@@ -653,9 +666,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       const curStatus = roomRef.current?.status;
       const nextMs =
         curStatus === "shooting"
-          ? 850
+          ? 500
           : p2pConnectedRef.current
-            ? 1800
+            ? 950
             : 650;
       pollTimeout = window.setTimeout(() => void pollLoop(), nextMs);
     };
@@ -703,13 +716,34 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   const handleStartLiveShoot = async () => {
     soundEngine.unlock();
     handleEnableRemoteAudio();
+    setShootError(null);
+    setStartingShoot(true);
     setLocalPhotos([]);
-    await enqueuePatch({
-      role: "host",
-      mirrored,
-      city: cityInput.trim() || undefined,
-      startShoot: true,
-    });
+    try {
+      const res = await enqueuePatch({
+        role: "host",
+        mirrored,
+        city: cityInput.trim() || undefined,
+        startShoot: true,
+      });
+      if (!res || !res.ok) {
+        const errData = res
+          ? ((await res.json().catch(() => ({}))) as { error?: string })
+          : {};
+        setShootError(
+          errData.error || "Could not start the booth shoot. Please try again."
+        );
+        return;
+      }
+      const data = (await res.json()) as { room: LiveRoom };
+      if (mountedRef.current) {
+        setRoom(data.room);
+      }
+    } catch {
+      setShootError("Could not start the booth shoot. Please try again.");
+    } finally {
+      if (mountedRef.current) setStartingShoot(false);
+    }
   };
 
   const handleOpenPrinter = () => {
@@ -1104,11 +1138,11 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                         <button
                           type="button"
                           onClick={handleStartLiveShoot}
-                          disabled={!cameraReady}
+                          disabled={!cameraReady || startingShoot}
                           className="inline-flex items-center gap-2 rounded-full bg-[#141414] text-[#FAF8F3] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#2a2a2a] transition cursor-pointer disabled:opacity-50"
                         >
                           <Camera className="w-4 h-4" />
-                          START BOOTH
+                          {startingShoot ? "STARTING..." : "START BOOTH"}
                         </button>
                       )}
                     </>
@@ -1149,9 +1183,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
               </div>
             )}
 
-            {cameraError && (
+            {(cameraError || shootError) && (
               <div className="mt-3 rounded-xl border border-[#D92D20]/30 bg-[#D92D20]/10 px-3.5 py-2 text-xs text-[#912018]">
-                {cameraError}
+                {cameraError || shootError}
               </div>
             )}
           </div>
