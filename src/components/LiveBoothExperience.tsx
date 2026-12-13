@@ -168,9 +168,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: "user",
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30 },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          frameRate: { ideal: 30, max: 30 },
         },
         audio: {
           echoCancellation: true,
@@ -190,8 +190,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         const videoOnly = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: "user",
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 30, max: 30 },
           },
           audio: false,
         });
@@ -509,31 +510,15 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           setCountdown(sec);
           soundEngine.playTick(sec === 1);
 
-          if (sec <= 2) {
-            const b1 = captureFromLocalVideo(
-              totalShots >= 8 ? 190 : 240,
+          if (sec <= 3) {
+            const b = captureFromLocalVideo(
+              totalShots >= 8 ? 160 : 200,
               aspect.ratio,
-              0.58
+              0.5
             );
-            if (b1) burst.push(b1);
-            await new Promise((r) => window.setTimeout(r, 340));
-            const b2 = captureFromLocalVideo(
-              totalShots >= 8 ? 190 : 240,
-              aspect.ratio,
-              0.58
-            );
-            if (b2) burst.push(b2);
-            await new Promise((r) => window.setTimeout(r, 340));
-            const b3 = captureFromLocalVideo(
-              totalShots >= 8 ? 190 : 240,
-              aspect.ratio,
-              0.58
-            );
-            if (b3) burst.push(b3);
-            await new Promise((r) => window.setTimeout(r, 320));
-          } else {
-            await new Promise((r) => window.setTimeout(r, 1000));
+            if (b) burst.push(b);
           }
+          await new Promise((r) => window.setTimeout(r, 1000));
         }
 
         if (!mountedRef.current) return;
@@ -602,17 +587,22 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     void runSyncShoot();
   }, [shootStatus, shootStartAt, role, roomId, captureFromLocalVideo]);
 
-  // Poll room state
+  // Serialized polling loop (zero overlapping requests, lite mode once HD WebRTC connects)
   useEffect(() => {
     if (!role) return;
     let active = true;
     const joinedAt = Date.now();
+    let pollTimeout: number | null = null;
+    let fallbackTimeout: number | null = null;
 
-    const poll = async () => {
+    const pollLoop = async () => {
+      if (!active) return;
       try {
-        const res = await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-          cache: "no-store",
-        });
+        const useLite = hasRemoteStreamRef.current ? "?lite=1" : "";
+        const res = await fetch(
+          `/api/live/${encodeURIComponent(roomId)}${useLite}`,
+          { cache: "no-store" }
+        );
         if (res.status === 404 || res.status === 400) {
           if (active) {
             setNotFound(true);
@@ -620,68 +610,67 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           }
           return;
         }
-        if (!res.ok) return;
-        const data = (await res.json()) as { room: LiveRoom };
-        if (!active) return;
-        setRoom(data.room);
-        setLoading(false);
+        if (res.ok && active) {
+          const data = (await res.json()) as { room: LiveRoom };
+          setRoom(data.room);
+          setLoading(false);
+        }
       } catch {
         // transient network hiccup
       }
+
+      if (!active) return;
+      const curStatus = roomRef.current?.status;
+      const nextMs =
+        curStatus === "shooting"
+          ? 850
+          : hasRemoteStreamRef.current
+            ? 1800
+            : 650;
+      pollTimeout = window.setTimeout(() => void pollLoop(), nextMs);
     };
 
-    void poll();
-    const pollMs =
-      room?.status === "shooting" || uploading
-        ? 450
-        : hasRemoteStream
-          ? 1100
-          : 550;
-    const pollTimer = window.setInterval(() => {
-      void poll();
-    }, pollMs);
+    const fallbackLoop = async () => {
+      if (!active) return;
+      if (streamRef.current && !hasRemoteStreamRef.current) {
+        const elapsed = Date.now() - joinedAt;
+        const shouldSendPreview = elapsed > 4000;
+        if (shouldSendPreview) {
+          setConnectionLabel((prev) =>
+            prev === "hd-p2p" ? prev : "fallback"
+          );
+        }
 
-    const fallbackTimer = window.setInterval(() => {
-      if (!streamRef.current) return;
-      if (hasRemoteStreamRef.current) return;
+        const curRoom = roomRef.current;
+        const ratio = curRoom ? getAspectPreset(curRoom.aspect).ratio : 1 / 0.96;
+        const preview = shouldSendPreview
+          ? captureFromLocalVideo(210, ratio, 0.5)
+          : undefined;
 
-      const elapsed = Date.now() - joinedAt;
-      const shouldSendPreview = elapsed > 3500;
-      if (shouldSendPreview) {
-        setConnectionLabel((prev) => (prev === "hd-p2p" ? prev : "fallback"));
+        await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role,
+            preview,
+            city: cityInputRef.current.trim() || undefined,
+          }),
+        }).catch(() => {});
       }
 
-      const curRoom = roomRef.current;
-      const ratio = curRoom ? getAspectPreset(curRoom.aspect).ratio : 1 / 0.96;
-      const preview = shouldSendPreview
-        ? captureFromLocalVideo(240, ratio, 0.55)
-        : undefined;
+      if (!active || hasRemoteStreamRef.current) return;
+      fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 850);
+    };
 
-      void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role,
-          preview,
-          mirrored: mirroredRef.current,
-          city: cityInputRef.current.trim() || undefined,
-        }),
-      }).catch(() => {});
-    }, 650);
+    void pollLoop();
+    fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 900);
 
     return () => {
       active = false;
-      window.clearInterval(pollTimer);
-      window.clearInterval(fallbackTimer);
+      if (pollTimeout) window.clearTimeout(pollTimeout);
+      if (fallbackTimeout) window.clearTimeout(fallbackTimeout);
     };
-  }, [
-    roomId,
-    role,
-    hasRemoteStream,
-    room?.status,
-    uploading,
-    captureFromLocalVideo,
-  ]);
+  }, [roomId, role, captureFromLocalVideo]);
 
   const handleStartLiveShoot = async () => {
     soundEngine.unlock();

@@ -67,8 +67,25 @@ async function ensureCompletedSession(
   return meta;
 }
 
+function sanitizeRoomResponse(room: LiveRoom, lite = false): LiveRoom {
+  const base: LiveRoom = {
+    ...room,
+    hostClips: undefined,
+    guestClips: undefined,
+  };
+  if (lite) {
+    base.hostPreview = undefined;
+    base.guestPreview = undefined;
+    base.offerSdp = undefined;
+    base.answerSdp = undefined;
+    base.hostIce = undefined;
+    base.guestIce = undefined;
+  }
+  return base;
+}
+
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
@@ -77,6 +94,7 @@ export async function GET(
   }
 
   try {
+    const lite = new URL(req.url).searchParams.get("lite") === "1";
     const [meta, hostState, guestState] = await Promise.all([
       getLiveRoomMeta(id),
       getLivePeerState(id, "host"),
@@ -97,7 +115,10 @@ export async function GET(
     );
 
     return NextResponse.json({
-      room: mergeLiveRoom(updatedMeta, hostState, guestState),
+      room: sanitizeRoomResponse(
+        mergeLiveRoom(updatedMeta, hostState, guestState),
+        lite
+      ),
     });
   } catch (err) {
     console.error("GET /api/live/[id] error:", err);
@@ -259,7 +280,10 @@ export async function PATCH(
     );
 
     return NextResponse.json({
-      room: mergeLiveRoom(updatedMeta, hostState, guestState),
+      room: sanitizeRoomResponse(
+        mergeLiveRoom(updatedMeta, hostState, guestState),
+        false
+      ),
     });
   } catch (err) {
     console.error("PATCH /api/live/[id] error:", err);
