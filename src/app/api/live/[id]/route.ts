@@ -159,6 +159,7 @@ export async function PATCH(
       startShoot?: unknown;
       shotIndex?: unknown;
       shotPhoto?: unknown;
+      partialPhotos?: unknown;
       photos?: unknown;
       clips?: unknown;
     };
@@ -211,8 +212,20 @@ export async function PATCH(
         peer.ice = merged.slice(-40);
       }
 
-      // Incremental single-shot update so both screens show photos live as each frame snaps
+      // Cumulative partialPhotos update so earlier frames are never wiped by a stale read
       if (
+        Array.isArray(body.partialPhotos) &&
+        body.partialPhotos.length > 0 &&
+        body.partialPhotos.length <= expectedCount &&
+        body.partialPhotos.every(
+          (p) =>
+            typeof p === "string" &&
+            p.startsWith("data:image/") &&
+            p.length < 1_500_000
+        )
+      ) {
+        peer.photos = body.partialPhotos as string[];
+      } else if (
         typeof body.shotIndex === "number" &&
         Number.isInteger(body.shotIndex) &&
         body.shotIndex >= 0 &&

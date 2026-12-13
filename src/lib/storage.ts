@@ -78,9 +78,12 @@ async function ensureLocalDir(): Promise<void> {
 async function readJsonDoc<T>(key: string): Promise<T | null> {
   if (useSupabase()) {
     const res = await fetch(
-      `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${key}`,
+      `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${key}?cb=${Date.now()}`,
       {
-        headers: getSupabaseHeaders(),
+        headers: getSupabaseHeaders({
+          "Cache-Control": "no-cache, no-store",
+          Pragma: "no-cache",
+        }),
         cache: "no-store",
       }
     );

@@ -155,6 +155,14 @@ export async function PATCH(
       existing.completedAt = new Date().toISOString();
     }
 
+    if (body.leftPhotos === undefined && validateClipsArray(body.leftClips, expectedCount)) {
+      existing.leftClips = body.leftClips;
+    }
+
+    if (body.rightPhotos === undefined && validateClipsArray(body.rightClips, expectedCount)) {
+      existing.rightClips = body.rightClips;
+    }
+
     if (typeof body.rightCity === "string") {
       existing.rightCity = body.rightCity.trim().slice(0, 32) || undefined;
     }

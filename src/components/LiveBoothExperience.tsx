@@ -116,6 +116,8 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   const hasRemoteStreamRef = useRef(false);
   const p2pConnectedRef = useRef(false);
   const mountedRef = useRef(true);
+  const localClipsRef = useRef<string[][]>([]);
+  const clipsUploadedForRef = useRef<string | null>(null);
   const patchQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const enqueuePatch = useCallback(
@@ -561,23 +563,22 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         soundEngine.playShutter();
 
         const snap = captureFromLocalVideo(
-          totalShots >= 8 ? 440 : 560,
+          totalShots >= 8 ? 380 : 460,
           aspect.ratio,
-          totalShots >= 8 ? 0.82 : 0.86
+          totalShots >= 8 ? 0.78 : 0.82
         );
         if (snap) {
           collectedPhotos.push(snap);
-          const clipped = burst.slice(-5);
+          const clipped = burst.slice(-4);
           clipped.push(snap);
           collectedClips.push(clipped);
           setLocalPhotos([...collectedPhotos]);
 
-          // Sync this single shot immediately so both screens see it appear in real time
+          // Sync cumulative photos so far so earlier frames can never be lost
           void enqueuePatch({
             role,
             mirrored: mirroredRef.current,
-            shotIndex: shot,
-            shotPhoto: snap,
+            partialPhotos: [...collectedPhotos],
           });
         }
 
@@ -600,16 +601,22 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         return;
       }
 
+      localClipsRef.current = collectedClips;
+      clipsUploadedForRef.current = null;
       setUploading(true);
 
       try {
-        const res = await enqueuePatch({
+        const payload = {
           role,
           mirrored: mirroredRef.current,
           city: cityInputRef.current.trim() || undefined,
           photos: collectedPhotos,
-          clips: collectedClips,
-        });
+        };
+        let res = await enqueuePatch(payload);
+        if (!res || !res.ok) {
+          await new Promise((r) => window.setTimeout(r, 400));
+          res = await enqueuePatch(payload);
+        }
         if (res && res.ok) {
           const data = (await res.json()) as { room: LiveRoom };
           if (mountedRef.current) setRoom(data.room);
@@ -629,6 +636,25 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     captureFromLocalVideo,
     enqueuePatch,
   ]);
+
+  // Background upload burst clips once sessionId is ready so Print button appears instantaneously
+  useEffect(() => {
+    const sid = room?.sessionId;
+    if (!sid || !role || localClipsRef.current.length === 0) return;
+    if (clipsUploadedForRef.current === sid) return;
+    clipsUploadedForRef.current = sid;
+
+    const clipsBody =
+      role === "host"
+        ? { leftClips: localClipsRef.current }
+        : { rightClips: localClipsRef.current };
+
+    void fetch(`/api/sessions/${encodeURIComponent(sid)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(clipsBody),
+    }).catch(() => {});
+  }, [room?.sessionId, role]);
 
   // Serialized polling loop (zero overlapping requests, lite mode once HD WebRTC connects)
   useEffect(() => {
