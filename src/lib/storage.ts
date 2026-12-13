@@ -167,6 +167,7 @@ export async function saveSession(session: BoothSession): Promise<void> {
 
 export interface LivePeerState {
   city?: string;
+  mirrored?: boolean;
   connectedAt?: number;
   preview?: string;
   previewAt?: number;
@@ -196,6 +197,8 @@ export function mergeLiveRoom(
     ...meta,
     hostCity: host?.city ?? meta.hostCity,
     guestCity: guest?.city ?? meta.guestCity,
+    hostMirrored: host?.mirrored ?? meta.hostMirrored ?? true,
+    guestMirrored: guest?.mirrored ?? meta.guestMirrored ?? true,
     hostConnectedAt: host?.connectedAt ?? meta.hostConnectedAt,
     guestConnectedAt: guest?.connectedAt ?? meta.guestConnectedAt,
     hostPreview: host?.preview ?? meta.hostPreview,

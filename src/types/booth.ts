@@ -362,6 +362,8 @@ export interface LiveRoom {
   timerSeconds: TimerSeconds;
   hostCity?: string;
   guestCity?: string;
+  hostMirrored?: boolean;
+  guestMirrored?: boolean;
   hostConnectedAt?: number;
   guestConnectedAt?: number;
   hostPreview?: string;

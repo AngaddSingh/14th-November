@@ -9,7 +9,9 @@ import {
   Link2,
   Mic,
   MicOff,
+  Printer,
   Radio,
+  RotateCcw,
   Share2,
   Volume2,
   VolumeX,
@@ -102,6 +104,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
   const roomRef = useRef<LiveRoom | null>(null);
   const cityInputRef = useRef(cityInput);
+  const mirroredRef = useRef(mirrored);
   const shootStartedRef = useRef<number | null>(null);
   const appliedAnswerRef = useRef(false);
   const appliedOfferRef = useRef(false);
@@ -120,10 +123,13 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   }, [cityInput]);
 
   useEffect(() => {
+    mirroredRef.current = mirrored;
+  }, [mirrored]);
+
+  useEffect(() => {
     hasRemoteStreamRef.current = hasRemoteStream;
   }, [hasRemoteStream]);
 
-  // Resolve host vs guest synchronously on client before WebRTC or polling starts
   useEffect(() => {
     const savedRole = window.sessionStorage.getItem(`live_role_${roomId}`);
     setRole(savedRole === "host" ? "host" : "guest");
@@ -180,7 +186,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       }
       return stream;
     } catch {
-      // Retry video-only if microphone was unavailable/denied
       try {
         const videoOnly = await navigator.mediaDevices.getUserMedia({
           video: {
@@ -213,7 +218,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     return () => stopAll();
   }, [ensureCameraAndMic, stopAll]);
 
-  // Attach streams cleanly to the live call video elements
   const attachVideoStreams = useCallback(() => {
     if (localCallVideoRef.current && streamRef.current) {
       if (localCallVideoRef.current.srcObject !== streamRef.current) {
@@ -243,6 +247,18 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       streamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = !next;
       });
+    }
+  };
+
+  const toggleMirror = () => {
+    const next = !mirrored;
+    setMirrored(next);
+    if (role) {
+      void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role, mirrored: next }),
+      }).catch(() => {});
     }
   };
 
@@ -287,7 +303,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       }
 
       ctx.save();
-      if (mirrored) {
+      if (mirroredRef.current) {
         ctx.translate(outW, 0);
         ctx.scale(-1, 1);
       }
@@ -296,10 +312,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
       return canvas.toDataURL("image/jpeg", quality);
     },
-    [mirrored]
+    []
   );
 
-  // Batch-flush ICE candidates so parallel events never overwrite each other
   const flushIceCandidates = useCallback(
     async (activeRole: "host" | "guest") => {
       if (pendingIceBufferRef.current.length === 0) return;
@@ -317,7 +332,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     [roomId]
   );
 
-  // Setup WebRTC PeerConnection once role + camera + room are ready
   useEffect(() => {
     if (!role || !room || !cameraReady || !streamRef.current || pcRef.current) {
       return;
@@ -379,6 +393,13 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       }
     };
 
+    // Share initial mirrored preference on join
+    void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, mirrored: mirroredRef.current }),
+    }).catch(() => {});
+
     if (role === "host") {
       pc.createOffer({
         offerToReceiveAudio: true,
@@ -401,7 +422,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     }
   }, [role, room, cameraReady, roomId, flushIceCandidates]);
 
-  // Apply signaling updates from polled room
   useEffect(() => {
     const pc = pcRef.current;
     if (!pc || !room || !role) return;
@@ -452,7 +472,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     }
   }, [room, role, roomId]);
 
-  // Synchronized shoot runner: ONLY triggers when shootStartAt changes (never aborted by polls!)
   const shootStatus = room?.status;
   const shootStartAt = room?.shootStartAt;
 
@@ -478,6 +497,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       const collectedPhotos: string[] = [];
       const collectedClips: string[][] = [];
       setLocalPhotos([]);
+      setUploading(false);
 
       for (let shot = 0; shot < totalShots; shot++) {
         if (!mountedRef.current) return;
@@ -522,9 +542,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         soundEngine.playShutter();
 
         const snap = captureFromLocalVideo(
-          totalShots >= 8 ? 440 : 580,
+          totalShots >= 8 ? 440 : 560,
           aspect.ratio,
-          totalShots >= 8 ? 0.84 : 0.88
+          totalShots >= 8 ? 0.82 : 0.86
         );
         if (snap) {
           collectedPhotos.push(snap);
@@ -532,13 +552,25 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           clipped.push(snap);
           collectedClips.push(clipped);
           setLocalPhotos([...collectedPhotos]);
+
+          // Sync this single shot immediately so both screens see it appear in real time
+          void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              role,
+              mirrored: mirroredRef.current,
+              shotIndex: shot,
+              shotPhoto: snap,
+            }),
+          }).catch(() => {});
         }
 
         await new Promise((r) => window.setTimeout(r, 220));
         setIsFlashing(false);
 
         if (shot < totalShots - 1) {
-          await new Promise((r) => window.setTimeout(r, 700));
+          await new Promise((r) => window.setTimeout(r, 650));
         }
       }
 
@@ -546,22 +578,31 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       setCountdown(null);
       setUploading(true);
 
-      await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role,
-          city: cityInputRef.current.trim() || undefined,
-          photos: collectedPhotos,
-          clips: collectedClips,
-        }),
-      }).catch(() => {});
+      try {
+        const res = await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role,
+            mirrored: mirroredRef.current,
+            city: cityInputRef.current.trim() || undefined,
+            photos: collectedPhotos,
+            clips: collectedClips,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { room: LiveRoom };
+          if (mountedRef.current) setRoom(data.room);
+        }
+      } finally {
+        if (mountedRef.current) setUploading(false);
+      }
     };
 
     void runSyncShoot();
   }, [shootStatus, shootStartAt, role, roomId, captureFromLocalVideo]);
 
-  // Poll room state; fallback preview ONLY runs if P2P video hasn't connected after 3.5s
+  // Poll room state
   useEffect(() => {
     if (!role) return;
     let active = true;
@@ -584,27 +625,25 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         if (!active) return;
         setRoom(data.room);
         setLoading(false);
-
-        if (data.room.sessionId) {
-          stopAll();
-          router.replace(`/?b=${encodeURIComponent(data.room.sessionId)}`);
-          return;
-        }
       } catch {
         // transient network hiccup
       }
     };
 
     void poll();
-    // Poll fast during signaling, slower once P2P is connected and idle
+    const pollMs =
+      room?.status === "shooting" || uploading
+        ? 450
+        : hasRemoteStream
+          ? 1100
+          : 550;
     const pollTimer = window.setInterval(() => {
       void poll();
-    }, hasRemoteStream ? 1100 : 550);
+    }, pollMs);
 
-    // Lightweight presence heartbeat + fallback snapshot ONLY if P2P hasn't connected
     const fallbackTimer = window.setInterval(() => {
       if (!streamRef.current) return;
-      if (hasRemoteStreamRef.current) return; // Zero snapshot overhead during HD WebRTC call!
+      if (hasRemoteStreamRef.current) return;
 
       const elapsed = Date.now() - joinedAt;
       const shouldSendPreview = elapsed > 3500;
@@ -624,6 +663,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         body: JSON.stringify({
           role,
           preview,
+          mirrored: mirroredRef.current,
           city: cityInputRef.current.trim() || undefined,
         }),
       }).catch(() => {});
@@ -634,20 +674,35 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       window.clearInterval(pollTimer);
       window.clearInterval(fallbackTimer);
     };
-  }, [roomId, role, hasRemoteStream, captureFromLocalVideo, router, stopAll]);
+  }, [
+    roomId,
+    role,
+    hasRemoteStream,
+    room?.status,
+    uploading,
+    captureFromLocalVideo,
+  ]);
 
   const handleStartLiveShoot = async () => {
     soundEngine.unlock();
     handleEnableRemoteAudio();
+    setLocalPhotos([]);
     await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         role: "host",
+        mirrored,
         city: cityInput.trim() || undefined,
         startShoot: true,
       }),
     });
+  };
+
+  const handleOpenPrinter = () => {
+    if (!room?.sessionId) return;
+    stopAll();
+    router.push(`/?b=${encodeURIComponent(room.sessionId)}`);
   };
 
   const shareUrl =
@@ -721,16 +776,28 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
   const remotePreviewSrc =
     role === "host" ? room.guestPreview ?? null : room.hostPreview ?? null;
+  const remoteMirrored =
+    role === "host"
+      ? (room.guestMirrored ?? true)
+      : (room.hostMirrored ?? true);
 
   const leftPhotos =
-    role === "host" ? localPhotos : (room.hostPhotos ?? []);
+    role === "host"
+      ? localPhotos.length > 0
+        ? localPhotos
+        : (room.hostPhotos ?? [])
+      : (room.hostPhotos ?? []);
   const rightPhotos =
-    role === "guest" ? localPhotos : (room.guestPhotos ?? []);
+    role === "guest"
+      ? localPhotos.length > 0
+        ? localPhotos
+        : (room.guestPhotos ?? [])
+      : (room.guestPhotos ?? []);
 
   const currentPoseIndex =
     activeShotIndex !== null
       ? activeShotIndex
-      : Math.min(totalShots - 1, localPhotos.length);
+      : Math.min(totalShots - 1, Math.max(0, localPhotos.length - 1));
   const activePrompt =
     POSE_PROMPTS[currentPoseIndex % POSE_PROMPTS.length] ?? POSE_PROMPTS[0];
 
@@ -741,6 +808,8 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     role === "host"
       ? room.guestCity || "Your Other Half"
       : room.hostCity || "Host";
+
+  const isCompleted = Boolean(room.sessionId);
 
   return (
     <div className="min-h-screen flex flex-col justify-between">
@@ -799,11 +868,18 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
           <button
             type="button"
-            onClick={() => setMirrored((m) => !m)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#141414]/15 bg-white/70 px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider text-[#141414] hover:bg-white transition cursor-pointer"
-            title="Flip camera"
+            onClick={toggleMirror}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider transition cursor-pointer ${
+              mirrored
+                ? "border-[#141414] bg-[#141414] text-[#FAF8F3]"
+                : "border-[#141414]/15 bg-white/70 text-[#141414] hover:bg-white"
+            }`}
+            title="Mirror your camera for both of you"
           >
             <FlipHorizontal2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">
+              {mirrored ? "MIRRORED" : "NORMAL"}
+            </span>
           </button>
 
           <button
@@ -830,7 +906,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         {/* LEFT: SIDE-BY-SIDE HD VIDEO CALL STAGE */}
         <section className="flex flex-col items-center gap-4">
           <div className="relative w-full max-w-2xl rounded-[26px] border border-[#141414]/15 bg-[#FAF8F3] p-3 sm:p-4 shadow-[0_20px_50px_rgba(20,20,20,0.12)]">
-            {/* Top camera pill */}
             <div className="flex items-center justify-center mb-3">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-[#141414]/12 bg-white px-4 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-[#57534A]">
                 <span>LOOK HERE</span>
@@ -858,7 +933,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                     ref={remoteCallVideoRef}
                     autoPlay
                     playsInline
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover ${
+                      remoteMirrored ? "-scale-x-100" : ""
+                    }`}
                   />
                 ) : remotePreviewSrc ? (
                   <img
@@ -894,7 +971,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                     ref={remoteCallVideoRef}
                     autoPlay
                     playsInline
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover ${
+                      remoteMirrored ? "-scale-x-100" : ""
+                    }`}
                   />
                 ) : remotePreviewSrc ? (
                   <img
@@ -918,7 +997,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                 </span>
               </div>
 
-              {/* CENTERED COUNTDOWN & POSE CUE OVERLAY WHEN SHOOTING */}
+              {/* CENTERED COUNTDOWN & POSE CUE OVERLAY */}
               {countdown !== null && countdown > 0 && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
                   <div className="w-20 h-20 rounded-full bg-black/55 backdrop-blur-sm border border-white/30 flex items-center justify-center shadow-xl">
@@ -932,7 +1011,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                 </div>
               )}
 
-              {/* CAMERA FLASH */}
               {isFlashing && (
                 <div className="absolute inset-0 bg-white animate-flash pointer-events-none z-30" />
               )}
@@ -942,13 +1020,15 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
             <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B675E]">
-                  {room.status === "shooting"
-                    ? `POSE ${(activeShotIndex ?? 0) + 1} OF ${totalShots} · ${activePrompt.cue}`
-                    : uploading
-                      ? "UPLOADING & PRINTING..."
-                      : partnerOnline
-                        ? "BOTH CONNECTED · READY TO POSE"
-                        : "INVITE YOUR FRIEND TO JOIN THIS CALL"}
+                  {isCompleted
+                    ? "STRIP READY ★ CLICK PRINT TO CUSTOMIZE & SAVE"
+                    : room.status === "shooting" && activeShotIndex !== null
+                      ? `POSE ${activeShotIndex + 1} OF ${totalShots} · ${activePrompt.cue}`
+                      : uploading || room.status === "shooting"
+                        ? "MERGING BOTH HALVES..."
+                        : partnerOnline
+                          ? "BOTH CONNECTED · READY TO POSE"
+                          : "INVITE YOUR FRIEND TO JOIN THIS CALL"}
                 </p>
               </div>
 
@@ -964,29 +1044,54 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                   </button>
                 )}
 
-                {room.status !== "shooting" && !uploading && (
+                {isCompleted ? (
                   <>
-                    <input
-                      type="text"
-                      value={cityInput}
-                      onChange={(e) => setCityInput(e.target.value)}
-                      placeholder="Your name / city"
-                      maxLength={24}
-                      className="w-36 rounded-full border border-[#141414]/20 bg-white px-3.5 py-2 text-xs text-[#141414] placeholder:text-[#8A857A] focus:outline-none focus:border-[#141414]"
-                    />
+                    <button
+                      type="button"
+                      onClick={handleOpenPrinter}
+                      className="inline-flex items-center gap-2 rounded-full bg-[#D92D20] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#b92318] shadow-md transition cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      PRINT OUR STRIP ★
+                    </button>
 
                     {role === "host" && (
                       <button
                         type="button"
                         onClick={handleStartLiveShoot}
-                        disabled={!cameraReady}
-                        className="inline-flex items-center gap-2 rounded-full bg-[#141414] text-[#FAF8F3] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#2a2a2a] transition cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#141414]/20 bg-white px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#141414] hover:bg-[#141414]/5 cursor-pointer"
                       >
-                        <Camera className="w-4 h-4" />
-                        START BOOTH
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        SHOOT AGAIN
                       </button>
                     )}
                   </>
+                ) : (
+                  room.status !== "shooting" &&
+                  !uploading && (
+                    <>
+                      <input
+                        type="text"
+                        value={cityInput}
+                        onChange={(e) => setCityInput(e.target.value)}
+                        placeholder="Your name / city"
+                        maxLength={24}
+                        className="w-36 rounded-full border border-[#141414]/20 bg-white px-3.5 py-2 text-xs text-[#141414] placeholder:text-[#8A857A] focus:outline-none focus:border-[#141414]"
+                      />
+
+                      {role === "host" && (
+                        <button
+                          type="button"
+                          onClick={handleStartLiveShoot}
+                          disabled={!cameraReady}
+                          className="inline-flex items-center gap-2 rounded-full bg-[#141414] text-[#FAF8F3] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#2a2a2a] transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Camera className="w-4 h-4" />
+                          START BOOTH
+                        </button>
+                      )}
+                    </>
+                  )
                 )}
               </div>
             </div>
@@ -1032,7 +1137,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         </section>
 
         {/* RIGHT: LIVE PHOTO STRIP PREVIEW FILLING IN */}
-        <section className="flex flex-col items-center justify-center gap-2">
+        <section className="flex flex-col items-center justify-center gap-3">
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B675E]">
             YOUR STRIP · {layout.label}
           </span>
@@ -1047,6 +1152,16 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
             compact
             showFooter
           />
+          {isCompleted && (
+            <button
+              type="button"
+              onClick={handleOpenPrinter}
+              className="inline-flex items-center gap-2 rounded-full bg-[#141414] text-[#FAF8F3] px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] hover:bg-[#2a2a2a] transition cursor-pointer shadow"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              PRINT & CUSTOMIZE
+            </button>
+          )}
         </section>
       </main>
 

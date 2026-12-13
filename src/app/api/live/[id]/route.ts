@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import {
   generateSessionId,
   getLivePeerState,
-  getLiveRoom,
   getLiveRoomMeta,
   isValidSessionId,
   mergeLiveRoom,
@@ -11,8 +10,62 @@ import {
   saveSession,
   validateClipsArray,
   validatePhotosArray,
+  type LivePeerState,
 } from "@/lib/storage";
-import { getLayoutPreset, type BoothSession } from "@/types/booth";
+import {
+  getLayoutPreset,
+  type BoothSession,
+  type LiveRoom,
+} from "@/types/booth";
+
+async function ensureCompletedSession(
+  id: string,
+  meta: LiveRoom,
+  hostState: LivePeerState | null,
+  guestState: LivePeerState | null
+): Promise<LiveRoom> {
+  const expectedCount = getLayoutPreset(meta.layout).shotsPerPerson;
+
+  const hostComplete =
+    hostState?.photos?.length === expectedCount &&
+    hostState.photos.every((p) => typeof p === "string" && p.length > 0);
+  const guestComplete =
+    guestState?.photos?.length === expectedCount &&
+    guestState.photos.every((p) => typeof p === "string" && p.length > 0);
+
+  if (!meta.sessionId && hostComplete && guestComplete) {
+    // Re-read fresh meta to avoid duplicate session creation under concurrent requests
+    const freshMeta = (await getLiveRoomMeta(id)) ?? meta;
+    if (!freshMeta.sessionId) {
+      const session: BoothSession = {
+        id: generateSessionId(),
+        createdAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        leftCity: hostState!.city ?? freshMeta.hostCity,
+        rightCity: guestState!.city ?? freshMeta.guestCity,
+        leftPhotos: hostState!.photos!,
+        rightPhotos: guestState!.photos!,
+        leftClips: hostState!.clips,
+        rightClips: guestState!.clips,
+        heartAccent: true,
+        filter: "original-bw",
+        frameStyle: "torn-paper",
+        layout: freshMeta.layout,
+        aspect: freshMeta.aspect,
+        pattern: freshMeta.pattern,
+        stickers: [],
+        timerSeconds: freshMeta.timerSeconds,
+      };
+      await saveSession(session);
+      freshMeta.sessionId = session.id;
+      freshMeta.status = "completed";
+      await saveLiveRoom(freshMeta);
+    }
+    return freshMeta;
+  }
+
+  return meta;
+}
 
 export async function GET(
   _req: Request,
@@ -24,14 +77,28 @@ export async function GET(
   }
 
   try {
-    const room = await getLiveRoom(id);
-    if (!room) {
+    const [meta, hostState, guestState] = await Promise.all([
+      getLiveRoomMeta(id),
+      getLivePeerState(id, "host"),
+      getLivePeerState(id, "guest"),
+    ]);
+    if (!meta) {
       return NextResponse.json(
         { error: "Live booth room not found." },
         { status: 404 }
       );
     }
-    return NextResponse.json({ room });
+
+    const updatedMeta = await ensureCompletedSession(
+      id,
+      meta,
+      hostState,
+      guestState
+    );
+
+    return NextResponse.json({
+      room: mergeLiveRoom(updatedMeta, hostState, guestState),
+    });
   } catch (err) {
     console.error("GET /api/live/[id] error:", err);
     return NextResponse.json(
@@ -62,12 +129,15 @@ export async function PATCH(
     const body = (await req.json()) as {
       role?: "host" | "guest";
       city?: unknown;
+      mirrored?: unknown;
       preview?: unknown;
       offerSdp?: unknown;
       answerSdp?: unknown;
       iceCandidate?: unknown;
       iceCandidates?: unknown;
       startShoot?: unknown;
+      shotIndex?: unknown;
+      shotPhoto?: unknown;
       photos?: unknown;
       clips?: unknown;
     };
@@ -76,8 +146,10 @@ export async function PATCH(
     const expectedCount = getLayoutPreset(meta.layout).shotsPerPerson;
     const role = body.role;
 
-    let hostState = await getLivePeerState(id, "host");
-    let guestState = await getLivePeerState(id, "guest");
+    let [hostState, guestState] = await Promise.all([
+      getLivePeerState(id, "host"),
+      getLivePeerState(id, "guest"),
+    ]);
 
     if (role === "host" || role === "guest") {
       const peer = (role === "host" ? hostState : guestState) ?? {};
@@ -85,6 +157,9 @@ export async function PATCH(
 
       if (typeof body.city === "string") {
         peer.city = body.city.trim().slice(0, 32) || undefined;
+      }
+      if (typeof body.mirrored === "boolean") {
+        peer.mirrored = body.mirrored;
       }
       if (
         typeof body.preview === "string" &&
@@ -104,7 +179,9 @@ export async function PATCH(
         const validCands = body.iceCandidates.filter(
           (c): c is string => typeof c === "string" && c.length < 2048
         );
-        const merged = Array.from(new Set([...(peer.ice ?? []), ...validCands]));
+        const merged = Array.from(
+          new Set([...(peer.ice ?? []), ...validCands])
+        );
         peer.ice = merged.slice(-40);
       } else if (typeof body.iceCandidate === "string") {
         const merged = Array.from(
@@ -112,6 +189,25 @@ export async function PATCH(
         );
         peer.ice = merged.slice(-40);
       }
+
+      // Incremental single-shot update so both screens show photos live as each frame snaps
+      if (
+        typeof body.shotIndex === "number" &&
+        Number.isInteger(body.shotIndex) &&
+        body.shotIndex >= 0 &&
+        body.shotIndex < expectedCount &&
+        typeof body.shotPhoto === "string" &&
+        body.shotPhoto.startsWith("data:image/") &&
+        body.shotPhoto.length < 1_500_000
+      ) {
+        const nextPhotos = Array.from(
+          { length: expectedCount },
+          (_, i) => peer.photos?.[i] ?? ""
+        );
+        nextPhotos[body.shotIndex] = body.shotPhoto;
+        peer.photos = nextPhotos;
+      }
+
       if (validatePhotosArray(body.photos, expectedCount)) {
         peer.photos = body.photos;
         if (validateClipsArray(body.clips, expectedCount)) {
@@ -134,11 +230,10 @@ export async function PATCH(
       metaChanged = true;
     }
 
-    if (body.startShoot === true && meta.status !== "shooting") {
+    if (body.startShoot === true) {
       meta.status = "shooting";
-      meta.shootStartAt = now + 1500;
+      meta.shootStartAt = now + 1300;
       meta.sessionId = undefined;
-      // Clear previous round's final photos if re-shooting
       if (hostState?.photos) {
         hostState.photos = undefined;
         hostState.clips = undefined;
@@ -152,42 +247,19 @@ export async function PATCH(
       metaChanged = true;
     }
 
-    if (
-      !meta.sessionId &&
-      hostState?.photos?.length === expectedCount &&
-      guestState?.photos?.length === expectedCount
-    ) {
-      const session: BoothSession = {
-        id: generateSessionId(),
-        createdAt: new Date().toISOString(),
-        completedAt: new Date().toISOString(),
-        leftCity: hostState.city ?? meta.hostCity,
-        rightCity: guestState.city ?? meta.guestCity,
-        leftPhotos: hostState.photos,
-        rightPhotos: guestState.photos,
-        leftClips: hostState.clips,
-        rightClips: guestState.clips,
-        heartAccent: true,
-        filter: "original-bw",
-        frameStyle: "torn-paper",
-        layout: meta.layout,
-        aspect: meta.aspect,
-        pattern: meta.pattern,
-        stickers: [],
-        timerSeconds: meta.timerSeconds,
-      };
-      await saveSession(session);
-      meta.sessionId = session.id;
-      meta.status = "completed";
-      metaChanged = true;
-    }
-
     if (metaChanged) {
       await saveLiveRoom(meta);
     }
 
+    const updatedMeta = await ensureCompletedSession(
+      id,
+      meta,
+      hostState,
+      guestState
+    );
+
     return NextResponse.json({
-      room: mergeLiveRoom(meta, hostState, guestState),
+      room: mergeLiveRoom(updatedMeta, hostState, guestState),
     });
   } catch (err) {
     console.error("PATCH /api/live/[id] error:", err);
