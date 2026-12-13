@@ -114,6 +114,24 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   const hasRemoteStreamRef = useRef(false);
   const p2pConnectedRef = useRef(false);
   const mountedRef = useRef(true);
+  const patchQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const enqueuePatch = useCallback(
+    (payload: Record<string, unknown>): Promise<Response | null> => {
+      const task = patchQueueRef.current
+        .catch(() => {})
+        .then(() =>
+          fetch(`/api/live/${encodeURIComponent(roomId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          }).catch(() => null)
+        );
+      patchQueueRef.current = task;
+      return task;
+    },
+    [roomId]
+  );
 
   useEffect(() => {
     roomRef.current = room;
@@ -224,13 +242,30 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     vid
       .play()
       .then(() => setAudioBlocked(false))
-      .catch(() => {
-        // Browsers block unmuted autoplay before a tap; mute temporarily so HD video still plays smoothly
-        vid.muted = true;
-        setAudioBlocked(true);
-        void vid.play().catch(() => {});
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === "NotAllowedError") {
+          vid.muted = true;
+          setAudioBlocked(true);
+          void vid.play().catch(() => {});
+        }
       });
   }, []);
+
+  // Automatically unmute incoming voice audio on the user's first tap anywhere
+  useEffect(() => {
+    if (!audioBlocked) return;
+    const unlock = () => {
+      if (remoteCallVideoRef.current) {
+        remoteCallVideoRef.current.muted = false;
+        void remoteCallVideoRef.current
+          .play()
+          .then(() => setAudioBlocked(false))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [audioBlocked]);
 
   const attachVideoStreams = useCallback(() => {
     if (localCallVideoRef.current && streamRef.current) {
@@ -265,11 +300,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     const next = !mirrored;
     setMirrored(next);
     if (role) {
-      void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role, mirrored: next }),
-      }).catch(() => {});
+      void enqueuePatch({ role, mirrored: next });
     }
   };
 
@@ -331,16 +362,12 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       if (pendingIceBufferRef.current.length === 0) return;
       const batch = [...pendingIceBufferRef.current];
       pendingIceBufferRef.current = [];
-      await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role: activeRole,
-          iceCandidates: batch,
-        }),
-      }).catch(() => {});
+      await enqueuePatch({
+        role: activeRole,
+        iceCandidates: batch,
+      });
     },
-    [roomId]
+    [enqueuePatch]
   );
 
   useEffect(() => {
@@ -407,13 +434,6 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       }
     };
 
-    // Share initial mirrored preference on join
-    void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role, mirrored: mirroredRef.current }),
-    }).catch(() => {});
-
     if (role === "host") {
       pc.createOffer({
         offerToReceiveAudio: true,
@@ -423,18 +443,20 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           await pc.setLocalDescription(offer);
           await waitForIceGathering(pc, 950);
           const bundledOffer = pc.localDescription ?? offer;
-          await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              role: "host",
-              offerSdp: JSON.stringify(bundledOffer),
-            }),
+          await enqueuePatch({
+            role: "host",
+            mirrored: mirroredRef.current,
+            offerSdp: JSON.stringify(bundledOffer),
           });
         })
         .catch(() => {});
+    } else {
+      void enqueuePatch({
+        role: "guest",
+        mirrored: mirroredRef.current,
+      });
     }
-  }, [role, room, cameraReady, roomId, flushIceCandidates]);
+  }, [role, room, cameraReady, flushIceCandidates, enqueuePatch]);
 
   useEffect(() => {
     const pc = pcRef.current;
@@ -449,13 +471,10 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           await pc.setLocalDescription(answer);
           await waitForIceGathering(pc, 950);
           const bundledAnswer = pc.localDescription ?? answer;
-          await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              role: "guest",
-              answerSdp: JSON.stringify(bundledAnswer),
-            }),
+          await enqueuePatch({
+            role: "guest",
+            mirrored: mirroredRef.current,
+            answerSdp: JSON.stringify(bundledAnswer),
           });
         })
         .catch(() => {});
@@ -552,16 +571,12 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           setLocalPhotos([...collectedPhotos]);
 
           // Sync this single shot immediately so both screens see it appear in real time
-          void fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              role,
-              mirrored: mirroredRef.current,
-              shotIndex: shot,
-              shotPhoto: snap,
-            }),
-          }).catch(() => {});
+          void enqueuePatch({
+            role,
+            mirrored: mirroredRef.current,
+            shotIndex: shot,
+            shotPhoto: snap,
+          });
         }
 
         await new Promise((r) => window.setTimeout(r, 220));
@@ -577,18 +592,14 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       setUploading(true);
 
       try {
-        const res = await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            role,
-            mirrored: mirroredRef.current,
-            city: cityInputRef.current.trim() || undefined,
-            photos: collectedPhotos,
-            clips: collectedClips,
-          }),
+        const res = await enqueuePatch({
+          role,
+          mirrored: mirroredRef.current,
+          city: cityInputRef.current.trim() || undefined,
+          photos: collectedPhotos,
+          clips: collectedClips,
         });
-        if (res.ok) {
+        if (res && res.ok) {
           const data = (await res.json()) as { room: LiveRoom };
           if (mountedRef.current) setRoom(data.room);
         }
@@ -598,7 +609,13 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     };
 
     void runSyncShoot();
-  }, [shootStatus, shootStartAt, role, roomId, captureFromLocalVideo]);
+  }, [
+    shootStatus,
+    shootStartAt,
+    role,
+    captureFromLocalVideo,
+    enqueuePatch,
+  ]);
 
   // Serialized polling loop (zero overlapping requests, lite mode once HD WebRTC connects)
   useEffect(() => {
@@ -647,7 +664,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       if (!active) return;
       if (!p2pConnectedRef.current) {
         const elapsed = Date.now() - joinedAt;
-        const shouldSendPreview = Boolean(streamRef.current) && elapsed > 3800;
+        const shouldSendPreview = Boolean(streamRef.current) && elapsed > 5500;
         if (shouldSendPreview) {
           setConnectionLabel((prev) =>
             prev === "hd-p2p" ? prev : "fallback"
@@ -660,44 +677,38 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
           ? captureFromLocalVideo(210, ratio, 0.5)
           : undefined;
 
-        await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        if (shouldSendPreview) {
+          await enqueuePatch({
             role,
             preview,
             city: cityInputRef.current.trim() || undefined,
-          }),
-        }).catch(() => {});
+          });
+        }
       }
 
       if (!active || p2pConnectedRef.current) return;
-      fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 850);
+      fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 950);
     };
 
     void pollLoop();
-    fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 400);
+    fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 1800);
 
     return () => {
       active = false;
       if (pollTimeout) window.clearTimeout(pollTimeout);
       if (fallbackTimeout) window.clearTimeout(fallbackTimeout);
     };
-  }, [roomId, role, captureFromLocalVideo]);
+  }, [roomId, role, captureFromLocalVideo, enqueuePatch]);
 
   const handleStartLiveShoot = async () => {
     soundEngine.unlock();
     handleEnableRemoteAudio();
     setLocalPhotos([]);
-    await fetch(`/api/live/${encodeURIComponent(roomId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        role: "host",
-        mirrored,
-        city: cityInput.trim() || undefined,
-        startShoot: true,
-      }),
+    await enqueuePatch({
+      role: "host",
+      mirrored,
+      city: cityInput.trim() || undefined,
+      startShoot: true,
     });
   };
 
@@ -935,6 +946,10 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                     ref={remoteCallVideoRef}
                     autoPlay
                     playsInline
+                    onPlaying={() => {
+                      p2pConnectedRef.current = true;
+                      setConnectionLabel("hd-p2p");
+                    }}
                     className={`w-full h-full object-cover ${
                       remoteMirrored ? "-scale-x-100" : ""
                     }`}
@@ -973,6 +988,10 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
                     ref={remoteCallVideoRef}
                     autoPlay
                     playsInline
+                    onPlaying={() => {
+                      p2pConnectedRef.current = true;
+                      setConnectionLabel("hd-p2p");
+                    }}
                     className={`w-full h-full object-cover ${
                       remoteMirrored ? "-scale-x-100" : ""
                     }`}
