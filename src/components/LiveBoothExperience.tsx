@@ -112,6 +112,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
   const pendingIceBufferRef = useRef<string[]>([]);
   const iceFlushTimerRef = useRef<number | null>(null);
   const hasRemoteStreamRef = useRef(false);
+  const p2pConnectedRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -219,6 +220,18 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     return () => stopAll();
   }, [ensureCameraAndMic, stopAll]);
 
+  const playRemoteElement = useCallback((vid: HTMLVideoElement) => {
+    vid
+      .play()
+      .then(() => setAudioBlocked(false))
+      .catch(() => {
+        // Browsers block unmuted autoplay before a tap; mute temporarily so HD video still plays smoothly
+        vid.muted = true;
+        setAudioBlocked(true);
+        void vid.play().catch(() => {});
+      });
+  }, []);
+
   const attachVideoStreams = useCallback(() => {
     if (localCallVideoRef.current && streamRef.current) {
       if (localCallVideoRef.current.srcObject !== streamRef.current) {
@@ -230,12 +243,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       if (remoteCallVideoRef.current.srcObject !== remoteStreamRef.current) {
         remoteCallVideoRef.current.srcObject = remoteStreamRef.current;
       }
-      remoteCallVideoRef.current
-        .play()
-        .then(() => setAudioBlocked(false))
-        .catch(() => setAudioBlocked(true));
+      playRemoteElement(remoteCallVideoRef.current);
     }
-  }, []);
+  }, [playRemoteElement]);
 
   useEffect(() => {
     attachVideoStreams();
@@ -358,28 +368,31 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       }
 
       setHasRemoteStream(true);
-      setConnectionLabel("hd-p2p");
       if (remoteCallVideoRef.current) {
         remoteCallVideoRef.current.srcObject = remoteStream;
-        remoteCallVideoRef.current
-          .play()
-          .then(() => setAudioBlocked(false))
-          .catch(() => setAudioBlocked(true));
+        playRemoteElement(remoteCallVideoRef.current);
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") {
+    const handleIceOrConnChange = () => {
+      if (
+        pc.connectionState === "connected" ||
+        pc.iceConnectionState === "connected" ||
+        pc.iceConnectionState === "completed"
+      ) {
+        p2pConnectedRef.current = true;
         setConnectionLabel("hd-p2p");
       } else if (
         pc.connectionState === "failed" ||
-        pc.connectionState === "disconnected"
+        pc.iceConnectionState === "failed"
       ) {
-        if (!hasRemoteStreamRef.current) {
-          setConnectionLabel("fallback");
-        }
+        p2pConnectedRef.current = false;
+        setConnectionLabel("fallback");
       }
     };
+
+    pc.onconnectionstatechange = handleIceOrConnChange;
+    pc.oniceconnectionstatechange = handleIceOrConnChange;
 
     pc.onicecandidate = (event) => {
       if (!event.candidate) return;
@@ -598,7 +611,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
     const pollLoop = async () => {
       if (!active) return;
       try {
-        const useLite = hasRemoteStreamRef.current ? "?lite=1" : "";
+        const useLite = p2pConnectedRef.current ? "?lite=1" : "";
         const res = await fetch(
           `/api/live/${encodeURIComponent(roomId)}${useLite}`,
           { cache: "no-store" }
@@ -624,7 +637,7 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
       const nextMs =
         curStatus === "shooting"
           ? 850
-          : hasRemoteStreamRef.current
+          : p2pConnectedRef.current
             ? 1800
             : 650;
       pollTimeout = window.setTimeout(() => void pollLoop(), nextMs);
@@ -632,9 +645,9 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
 
     const fallbackLoop = async () => {
       if (!active) return;
-      if (streamRef.current && !hasRemoteStreamRef.current) {
+      if (!p2pConnectedRef.current) {
         const elapsed = Date.now() - joinedAt;
-        const shouldSendPreview = elapsed > 4000;
+        const shouldSendPreview = Boolean(streamRef.current) && elapsed > 3800;
         if (shouldSendPreview) {
           setConnectionLabel((prev) =>
             prev === "hd-p2p" ? prev : "fallback"
@@ -658,12 +671,12 @@ export function LiveBoothExperience({ roomId }: LiveBoothExperienceProps) {
         }).catch(() => {});
       }
 
-      if (!active || hasRemoteStreamRef.current) return;
+      if (!active || p2pConnectedRef.current) return;
       fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 850);
     };
 
     void pollLoop();
-    fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 900);
+    fallbackTimeout = window.setTimeout(() => void fallbackLoop(), 400);
 
     return () => {
       active = false;
